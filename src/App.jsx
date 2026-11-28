@@ -4733,6 +4733,9 @@ function SimuladorRenta({ properties=[], tc, db }) {
     {id:7,nombre:"Seguro",monto:0},
   ]);
   const [nuevoFijo,setNuevoFijo] = useState("");
+  const [impPropId,setImpPropId] = useState("");
+  const [importando,setImportando] = useState(false);
+  const [impMsg,setImpMsg]       = useState("");
 
   const [limpieza,setLimpieza]     = useState(0);
   const [lavanderia,setLavanderia] = useState(0);
@@ -4775,6 +4778,46 @@ function SimuladorRenta({ properties=[], tc, db }) {
     setAmbientes(Number(p.bedrooms||1)); setM2(Number(p.sqm||0));
     setValorUSD(Number(p.purchasePriceUSD||p.estimatedValueUSD||0));
     if(Number(p.monthlyExpensesARS||0)>0) setFijos(f=>f.map(x=>x.nombre==="Expensas"?{...x,monto:Number(p.monthlyExpensesARS)}:x));
+  }
+
+  const _tempPropsSim = properties.filter(p=>["short_term","short-term","temporal"].includes(p.type));
+  const listaImport   = _tempPropsSim.length?_tempPropsSim:properties;
+
+  // Trae los gastos reales que ya tenés cargados para ese depto en Punto de Equilibrio
+  async function traerGastosReales(){
+    if(!impPropId){ return; }
+    setImportando(true); setImpMsg("");
+    try{
+      let cfg=null;
+      const d1=await getDoc(doc(db,"re_config","eq_"+impPropId));
+      if(d1.exists()) cfg=d1.data();
+      if(!cfg || !cfg.gastos){ const d2=await getDoc(doc(db,"re_config","pinned")); if(d2.exists()) cfg={...(d2.data()||{}),...(cfg||{})}; }
+      if(!cfg){ setImpMsg("Ese depto no tiene gastos cargados"); setTimeout(()=>setImpMsg(""),4000); return; }
+
+      const nuevos=[]; let i=1;
+      try{
+        const arr = typeof cfg.gastos==="string" ? JSON.parse(cfg.gastos) : (cfg.gastos||[]);
+        (arr||[]).forEach(g=>{
+          const ars = g.moneda==="USD" ? Math.round(Number(g.monto||0)*tc) : Number(g.monto||0);
+          nuevos.push({id:i++, nombre:String(g.nombre||"Gasto"), monto:ars});
+        });
+      }catch(e){}
+      const sueldo = Number(cfg.sueldoEmpleada||0);
+      const cargas = Number(cfg.cargasMonto!=null ? cfg.cargasMonto : Math.round(sueldo*Number(cfg.cargasPct||0)/100));
+      if(sueldo>0) nuevos.push({id:i++, nombre:"Empleada doméstica (sueldo + cargas + aguinaldo)", monto:Math.round(sueldo+cargas+sueldo/12)});
+      if(nuevos.length===0){ setImpMsg("Ese depto no tiene gastos cargados"); setTimeout(()=>setImpMsg(""),4000); return; }
+
+      setFijos(nuevos);
+      // La limpieza ya está dentro del costo de la empleada: la pongo en cero para no contarla dos veces.
+      if(sueldo>0){ setLimpieza(0); setLavanderia(0); }
+      if(Number(cfg.tarifaBase||0)>0)  setTarifa(Number(cfg.tarifaBase));
+      if(Number(cfg.commBooking||0)>0) setCommPlat(Number(cfg.commBooking));
+      if(Number(cfg.minNights||0)>0)   setEstadiaProm(Number(cfg.minNights));
+      const pr=properties.find(x=>x.id===impPropId);
+      setImpMsg("✓ Traídos "+nuevos.length+" gastos de "+(pr&&pr.name?pr.name:"ese depto")+(sueldo>0?" (incluye la empleada)":""));
+      setTimeout(()=>setImpMsg(""),6000);
+    }catch(e){ setImpMsg("Error: "+e.message); }
+    finally{ setImportando(false); }
   }
 
   function snapshot(){
@@ -4958,7 +5001,28 @@ function SimuladorRenta({ properties=[], tc, db }) {
 
           <div style={S.card}>
             <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>🧾 Gastos fijos mensuales</div>
-            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>Los que se pagan todos los meses, ocupe o no el departamento.</div>
+            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>Los que se pagan todos los meses, ocupe o no el departamento. Podés traer los reales de un depto que ya administres.</div>
+            {listaImport.length>0&&(
+              <div style={{background:C.bg,borderRadius:10,padding:"10px 12px",boxShadow:C.shadowInset,marginBottom:12}}>
+                <div style={{display:"flex",gap:8,alignItems:"flex-end",flexWrap:"wrap"}}>
+                  <div style={{flex:1,minWidth:170}}>
+                    <label style={S.label}>Traer gastos reales de</label>
+                    <select value={impPropId} onChange={e=>setImpPropId(e.target.value)} style={{...S.input,fontSize:13}}>
+                      <option value="">— Elegí un depto —</option>
+                      {listaImport.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                  <button onClick={traerGastosReales} disabled={importando||!impPropId}
+                    style={{...S.btnSec,padding:"11px 16px",fontSize:12,opacity:(!impPropId||importando)?0.45:1,cursor:(!impPropId||importando)?"default":"pointer"}}>
+                    {importando?"Trayendo...":"↙ Traer"}
+                  </button>
+                </div>
+                {impMsg&&<div style={{fontSize:11,fontWeight:600,marginTop:8,color:impMsg.startsWith("✓")?C.green:C.red}}>{impMsg}</div>}
+                <div style={{fontSize:10,color:C.textMuted,marginTop:6,lineHeight:1.5}}>
+                  Reemplaza la lista con los gastos que tengas cargados en Punto de Equilibrio para ese depto, suma la empleada doméstica ya con cargas y aguinaldo, y además trae su tarifa, comisión y mínimo de noches.
+                </div>
+              </div>
+            )}
             <div style={{display:"flex",flexDirection:"column",gap:7,marginBottom:10}}>
               {fijos.map(g=>(
                 <div key={g.id} style={{display:"grid",gridTemplateColumns:"1fr 130px 30px",gap:6,alignItems:"center"}}>
