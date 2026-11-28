@@ -153,6 +153,7 @@ const S = {
 const NAV_ICONS = {
   dashboard:    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>,
   equilibrio:   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>,
+  simulador:    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16" y2="18"/><line x1="8" y1="18" x2="12" y2="18"/></svg>,
   properties:   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
   bookings:     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
   movimientos:  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>,
@@ -164,6 +165,7 @@ const NAV_ICONS = {
 const NAV = [
   { id:"dashboard",    label:"Dashboard",            short:"Inicio"   },
   { id:"equilibrio",   label:"Punto de Equilibrio",  short:"Equilibrio" },
+  { id:"simulador",    label:"Simulador",            short:"Simul."   },
   { id:"properties",   label:"Propiedades",          short:"Propied." },
   { id:"bookings",     label:"Reservas",             short:"Reservas" },
   { id:"movimientos",  label:"Movimientos",          short:"Movim."   },
@@ -513,6 +515,7 @@ export default function App() {
           </div>
         ) : page==="dashboard"    ? <Dashboard    {...shared}/>
           : page==="equilibrio"   ? <Equilibrio   tc={tc} properties={properties} bookings={bookings} transactions={transactions} pinnedValues={pinnedValues} pinValue={pinValue} setPinnedValues={setPinnedValues} db={db}/>
+          : page==="simulador"    ? <SimuladorRenta {...shared}/>
           : page==="properties"   ? <Properties   {...shared} pinnedValues={pinnedValues} pinValue={pinValue}/>
           : page==="bookings"     ? <Bookings     {...shared}/>
           : page==="movimientos"  ? <Movimientos  {...shared}/>
@@ -3570,7 +3573,6 @@ function Bookings({ properties, bookings, tc, reload, db, setPage, pinnedValues 
           </div>
         </div>
       )}
-      )}
     </div>
   );
 }
@@ -4686,6 +4688,399 @@ function md5(str){
 }
 
 // ── ACCESOS · CERRADURA TTLOCK ───────────────────────────────────────────────
+// Campo numérico reutilizable (a nivel módulo: si se definiera adentro del
+// componente, React lo remontaría en cada tecla y el input perdería el foco).
+function CampoNum({label,value,set,prefix,suffix,step,hint}){
+  return (
+    <div>
+      <label style={S.label}>{label}</label>
+      <div style={{position:"relative"}}>
+        {prefix?<span style={{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",color:C.textMuted,fontSize:12,fontWeight:700,pointerEvents:"none"}}>{prefix}</span>:null}
+        <input type="number" min={0} value={value} step={step||1} onChange={e=>set(Number(e.target.value))}
+          style={{...S.input,fontSize:14,paddingLeft:prefix?(String(prefix).length>1?38:22):14,paddingRight:suffix?34:14}}/>
+        {suffix?<span style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",color:C.textMuted,fontSize:12,pointerEvents:"none"}}>{suffix}</span>:null}
+      </div>
+      {hint?<div style={{fontSize:10,color:C.textMuted,marginTop:3}}>{hint}</div>:null}
+    </div>
+  );
+}
+
+// ── SIMULADOR DE RENTA TEMPORAL ───────────────────────────────────────────
+// Caso de negocio completo de un depto (propio o de un tercero) para mostrarle
+// al dueño o para evaluar una compra futura.
+function SimuladorRenta({ properties=[], tc, db }) {
+  const [tipoProp,setTipoProp]   = useState("tercero");   // tercero | propio
+  const [nombre,setNombre]       = useState("");
+  const [direccion,setDireccion] = useState("");
+  const [ambientes,setAmbientes] = useState(1);
+  const [capacidad,setCapacidad] = useState(3);
+  const [m2,setM2]               = useState(40);
+  const [valorUSD,setValorUSD]   = useState(0);
+  const [notas,setNotas]         = useState("");
+
+  const [tarifa,setTarifa]           = useState(70000);
+  const [ocupacion,setOcupacion]     = useState(60);
+  const [estadiaProm,setEstadiaProm] = useState(3);
+  const [commPlat,setCommPlat]       = useState(15);
+
+  const [fijos,setFijos] = useState([
+    {id:1,nombre:"Expensas",monto:0},
+    {id:2,nombre:"ABL / Rentas",monto:0},
+    {id:3,nombre:"Internet",monto:0},
+    {id:4,nombre:"Luz",monto:0},
+    {id:5,nombre:"Gas",monto:0},
+    {id:6,nombre:"Agua",monto:0},
+    {id:7,nombre:"Seguro",monto:0},
+  ]);
+  const [nuevoFijo,setNuevoFijo] = useState("");
+
+  const [limpieza,setLimpieza]     = useState(0);
+  const [lavanderia,setLavanderia] = useState(0);
+  const [amenities,setAmenities]   = useState(0);
+  const [mantenPct,setMantenPct]   = useState(3);
+  const [adminPct,setAdminPct]     = useState(20);
+  const [alqTrad,setAlqTrad]       = useState(0);
+
+  const [sims,setSims]         = useState([]);
+  const [msg,setMsg]           = useState("");
+  const [guardando,setGuardando] = useState(false);
+
+  useEffect(()=>{ (async()=>{ try{
+    const snap=await getDocs(collection(db,"re_simulaciones"));
+    setSims(snap.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||"")));
+  }catch(e){ console.warn("load simulaciones",e);} })(); },[db]);
+
+  // ── Cálculo ──
+  const nochesMes    = Math.round(30*Number(ocupacion||0)/100);
+  const reservasMes  = Number(estadiaProm||0)>0 ? nochesMes/Number(estadiaProm) : 0;
+  const brutoMes     = Number(tarifa||0)*nochesMes;
+  const comisionMes  = brutoMes*Number(commPlat||0)/100;
+  const cobradoMes   = brutoMes-comisionMes;
+  const fijosMes     = fijos.reduce((s,f)=>s+Number(f.monto||0),0);
+  const limpiezaMes  = (Number(limpieza||0)+Number(lavanderia||0)+Number(amenities||0))*reservasMes;
+  const mantenMes    = cobradoMes*Number(mantenPct||0)/100;
+  const adminMes     = cobradoMes*Number(adminPct||0)/100;
+  const gastosMes    = fijosMes+limpiezaMes+mantenMes;
+  const netoMes      = cobradoMes-gastosMes-adminMes;
+  const netoAnual    = netoMes*12;
+  const adminAnual   = adminMes*12;
+  const netoMesUSD   = arsToUsd(netoMes,tc);
+  const rentaAnualPct= (Number(valorUSD||0)>0 && tc>0) ? (arsToUsd(netoAnual,tc)/Number(valorUSD))*100 : null;
+  const difTrad      = Number(alqTrad||0)>0 ? netoMes-Number(alqTrad) : null;
+  const esTercero    = tipoProp==="tercero";
+
+  function copiarDePropiedad(id){
+    const p=properties.find(x=>x.id===id); if(!p) return;
+    setNombre(p.name||""); setDireccion(p.address||"");
+    setAmbientes(Number(p.bedrooms||1)); setM2(Number(p.sqm||0));
+    setValorUSD(Number(p.purchasePriceUSD||p.estimatedValueUSD||0));
+    if(Number(p.monthlyExpensesARS||0)>0) setFijos(f=>f.map(x=>x.nombre==="Expensas"?{...x,monto:Number(p.monthlyExpensesARS)}:x));
+  }
+
+  function snapshot(){
+    return { nombre:nombre||"Sin nombre", tipoProp, direccion, ambientes, capacidad, m2, valorUSD, notas,
+      tarifa, ocupacion, estadiaProm, commPlat,
+      fijos: fijos.map(f=>({nombre:f.nombre,monto:Number(f.monto||0)})),
+      limpieza, lavanderia, amenities, mantenPct, adminPct, alqTrad,
+      tc, fecha:new Date().toISOString(),
+      r:{ nochesMes, reservasMes, brutoMes, comisionMes, cobradoMes, fijosMes, limpiezaMes, mantenMes, adminMes, gastosMes, netoMes, netoAnual, adminAnual, rentaAnualPct } };
+  }
+  async function guardar(){
+    if(!nombre.trim()){ setMsg("Ponele un nombre a la simulación"); setTimeout(()=>setMsg(""),3000); return; }
+    setGuardando(true); setMsg("");
+    try{
+      const snap=snapshot();
+      const ref=await addDoc(collection(db,"re_simulaciones"),snap);
+      setSims(prev=>[{...snap,id:ref.id},...prev]);
+      setMsg("✓ Simulación guardada"); setTimeout(()=>setMsg(""),3000);
+    }catch(e){ setMsg("Error: "+e.message); }
+    finally{ setGuardando(false); }
+  }
+  function cargar(s){
+    setNombre(s.nombre||""); setTipoProp(s.tipoProp||"tercero"); setDireccion(s.direccion||"");
+    setAmbientes(s.ambientes||1); setCapacidad(s.capacidad||3); setM2(s.m2||0); setValorUSD(s.valorUSD||0); setNotas(s.notas||"");
+    setTarifa(s.tarifa||0); setOcupacion(s.ocupacion||0); setEstadiaProm(s.estadiaProm||3); setCommPlat(s.commPlat||0);
+    setFijos((s.fijos||[]).map((f,i)=>({id:i+1,nombre:f.nombre,monto:f.monto})));
+    setLimpieza(s.limpieza||0); setLavanderia(s.lavanderia||0); setAmenities(s.amenities||0);
+    setMantenPct(s.mantenPct||0); setAdminPct(s.adminPct||0); setAlqTrad(s.alqTrad||0);
+    window.scrollTo({top:0,behavior:"smooth"});
+  }
+  async function borrar(s){
+    if(!confirm("¿Borrar la simulación \""+(s.nombre||"")+"\"?")) return;
+    try{ await deleteDoc(doc(db,"re_simulaciones",s.id)); setSims(p=>p.filter(x=>x.id!==s.id)); }
+    catch(e){ alert("Error: "+e.message); }
+  }
+
+  function exportarPDF(){
+    const f=(n)=>"$"+Math.round(n||0).toLocaleString("es-AR");
+    const u=(n)=>"USD "+Math.round(n||0).toLocaleString("es-AR");
+    const fijosRows=fijos.filter(x=>Number(x.monto||0)>0).map(x=>`<tr><td>${x.nombre}</td><td class="r">${f(x.monto)}</td></tr>`).join("")||`<tr><td colspan="2" style="color:#94a3b8">Sin gastos fijos cargados</td></tr>`;
+    const linea=(t,v,cls)=>`<tr><td>${t}</td><td class="r ${cls||""}">${v}</td></tr>`;
+    const html=`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Propuesta — ${nombre||"Depto"}</title>
+    <style>*{box-sizing:border-box}body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1e293b;margin:0;padding:34px;max-width:840px}
+    .brand{color:#2563eb;font-weight:800;letter-spacing:.5px;font-size:15px}h1{font-size:23px;margin:2px 0}
+    .sub{color:#64748b;font-size:12px;margin-bottom:18px}
+    h2{font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:#2563eb;border-bottom:2px solid #dbeafe;padding-bottom:4px;margin:22px 0 8px}
+    table{width:100%;border-collapse:collapse;font-size:12.5px}td{padding:6px 8px;border-bottom:1px solid #e2e8f0}
+    .r{text-align:right}.neg{color:#dc2626}.pos{color:#16a34a}.tot{font-weight:800;font-size:15px;background:#f0fdf4}
+    .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+    .chip{background:#f1f5f9;border-radius:20px;padding:4px 12px;font-size:11.5px;color:#475569}
+    .box{background:#f8fafc;border-radius:8px;padding:12px;margin-top:10px;font-size:11.5px;color:#475569;line-height:1.5}
+    @media print{body{padding:0}}</style></head><body>
+    <div class="brand">RentAr</div>
+    <h1>Propuesta de renta temporal — ${nombre||"Departamento"}</h1>
+    <div class="sub">${direccion?direccion+" · ":""}Generada ${new Date().toLocaleDateString("es-AR")} · Dólar de referencia $${(tc||0).toLocaleString("es-AR")}</div>
+
+    <h2>El departamento</h2>
+    <div class="chips">
+      <span class="chip">${ambientes} ambiente${ambientes===1?"":"s"}</span>
+      <span class="chip">Capacidad ${capacidad} huésped${capacidad===1?"":"es"}</span>
+      <span class="chip">${m2} m²</span>
+      ${Number(valorUSD)>0?`<span class="chip">Valor ${u(valorUSD)}</span>`:""}
+      <span class="chip">${esTercero?"Administrado por RentAr":"Propio"}</span>
+    </div>
+    ${notas?`<div class="box">${String(notas).replace(/</g,"&lt;")}</div>`:""}
+
+    <h2>Supuestos</h2>
+    <table>
+      ${linea("Tarifa por noche",f(tarifa))}
+      ${linea("Ocupación estimada",ocupacion+"%  ("+nochesMes+" noches por mes)")}
+      ${linea("Estadía promedio",estadiaProm+" noches  ("+reservasMes.toFixed(1)+" reservas por mes)")}
+      ${linea("Comisión de plataforma",commPlat+"%")}
+    </table>
+
+    <h2>Gastos fijos mensuales</h2>
+    <table>${fijosRows}<tr class="tot"><td>Total fijos</td><td class="r">${f(fijosMes)}</td></tr></table>
+
+    <h2>Resultado mensual</h2>
+    <table>
+      ${linea("Ingreso bruto ("+nochesMes+" noches × "+f(tarifa)+")",f(brutoMes))}
+      ${linea("Comisión de plataforma ("+commPlat+"%)","−"+f(comisionMes),"neg")}
+      ${linea("<b>Ingreso cobrado</b>","<b>"+f(cobradoMes)+"</b>")}
+      ${linea("Gastos fijos","−"+f(fijosMes),"neg")}
+      ${linea("Limpieza, lavandería y amenities ("+reservasMes.toFixed(1)+" estadías)","−"+f(limpiezaMes),"neg")}
+      ${linea("Mantenimiento y reposición ("+mantenPct+"%)","−"+f(mantenMes),"neg")}
+      ${linea("Administración ("+adminPct+"%)","−"+f(adminMes),"neg")}
+      <tr class="tot"><td>${esTercero?"Neto para el propietario":"Neto para vos"}</td><td class="r pos">${f(netoMes)} · ${u(netoMesUSD)}</td></tr>
+    </table>
+
+    <h2>Proyección anual</h2>
+    <table>
+      ${linea(esTercero?"Neto anual del propietario":"Neto anual",f(netoAnual)+" · "+u(arsToUsd(netoAnual,tc)))}
+      ${rentaAnualPct!=null?linea("Renta anual sobre el valor del depto",rentaAnualPct.toFixed(1)+"%"):""}
+      ${Number(alqTrad)>0?linea("Alquiler tradicional de referencia",f(alqTrad)+" por mes"):""}
+      ${difTrad!=null?linea("<b>Diferencia contra alquiler tradicional</b>","<b class='"+(difTrad>=0?"pos":"neg")+"'>"+(difTrad>=0?"+":"")+f(difTrad)+" por mes</b>"):""}
+    </table>
+
+    <div class="box">Los valores son una estimación basada en los supuestos de arriba. La ocupación real varía con la temporada, el estado del departamento y la competencia de la zona. No incluye la revalorización del inmueble.</div>
+    </body></html>`;
+    const w=window.open("","_blank");
+    if(!w){ alert("Permití las ventanas emergentes para exportar el PDF."); return; }
+    w.document.write(html); w.document.close(); w.focus();
+    setTimeout(()=>{ try{ w.print(); }catch(e){} },400);
+  }
+
+  const filaRes = (t,v,color,bold) => (
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 0",fontSize:bold?14:12.5,fontWeight:bold?800:500}}>
+      <span style={{color:bold?C.text:C.textSec}}>{t}</span>
+      <span style={{color:color||C.text,fontWeight:bold?800:600}}>{v}</span>
+    </div>
+  );
+
+  return (
+    <div style={{animation:"fadeIn 0.25s ease"}}>
+      <div style={{marginBottom:24}}>
+        <div style={{fontSize:11,fontWeight:700,color:C.blue,letterSpacing:"2px",textTransform:"uppercase",marginBottom:6}}>🧮 Caso de negocio</div>
+        <h1 style={{fontSize:30,fontWeight:900,letterSpacing:"-0.8px",margin:0}}>Simulador de renta temporal</h1>
+        <p style={{color:C.textSec,fontSize:13,marginTop:5}}>Simulá un departamento completo — propio o de un tercero — con todos sus gastos y tu administración, y exportalo para mostrárselo al dueño.</p>
+      </div>
+
+      <div className="grid-2" style={{display:"grid",gridTemplateColumns:"1fr 380px",gap:16,alignItems:"start"}}>
+        {/* ── COLUMNA IZQUIERDA: datos ── */}
+        <div style={{display:"flex",flexDirection:"column",gap:16}}>
+
+          <div style={S.card}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10,marginBottom:12}}>
+              <div style={{fontSize:14,fontWeight:700}}>🏠 El departamento</div>
+              <div style={{display:"flex",gap:6}}>
+                {[{k:"tercero",l:"De un tercero"},{k:"propio",l:"Propio"}].map(o=>(
+                  <button key={o.k} onClick={()=>setTipoProp(o.k)} style={{
+                    padding:"7px 14px",borderRadius:10,border:"none",cursor:"pointer",fontSize:12,
+                    fontWeight:tipoProp===o.k?700:500,boxShadow:tipoProp===o.k?C.shadowInset:C.shadow,
+                    background:tipoProp===o.k?C.bg:C.white,color:tipoProp===o.k?C.blue:C.textSec,
+                  }}>{o.l}</button>
+                ))}
+              </div>
+            </div>
+            {properties.length>0&&(
+              <div style={{marginBottom:12}}>
+                <label style={S.label}>Copiar datos de una propiedad cargada</label>
+                <select style={{...S.input,fontSize:13}} defaultValue="" onChange={e=>{copiarDePropiedad(e.target.value);e.target.value="";}}>
+                  <option value="">— Elegí para precargar —</option>
+                  {properties.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </div>
+            )}
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10,marginBottom:10}}>
+              <div>
+                <label style={S.label}>Nombre / identificación</label>
+                <input value={nombre} onChange={e=>setNombre(e.target.value)} placeholder="Ej: Depto Nueva Córdoba" style={{...S.input,fontSize:14}}/>
+              </div>
+              <div>
+                <label style={S.label}>Dirección / zona</label>
+                <input value={direccion} onChange={e=>setDireccion(e.target.value)} placeholder="Ej: Obispo Trejo 1200" style={{...S.input,fontSize:14}}/>
+              </div>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:10}}>
+              <CampoNum label="Ambientes" value={ambientes} set={setAmbientes}/>
+              <CampoNum label="Capacidad (huéspedes)" value={capacidad} set={setCapacidad}/>
+              <CampoNum label="Metros cuadrados" value={m2} set={setM2} suffix="m²"/>
+              <CampoNum label="Valor del depto" value={valorUSD} set={setValorUSD} prefix="USD" hint="Para calcular la renta anual"/>
+            </div>
+            <div style={{marginTop:10}}>
+              <label style={S.label}>Características y amenities (sale en el PDF)</label>
+              <textarea value={notas} onChange={e=>setNotas(e.target.value)} rows={2}
+                placeholder="Ej: balcón, aire acondicionado, cochera, amoblado, pileta en el edificio..."
+                style={{...S.input,fontSize:13,resize:"vertical",fontFamily:"inherit"}}/>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>💵 Ingresos</div>
+            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>Con {ocupacion}% de ocupación son <strong>{nochesMes} noches</strong> y <strong>{reservasMes.toFixed(1)} reservas</strong> por mes.</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
+              <CampoNum label="Tarifa por noche" value={tarifa} set={setTarifa} prefix="$"/>
+              <CampoNum label="Ocupación" value={ocupacion} set={setOcupacion} suffix="%" hint="60% es una ocupación realista"/>
+              <CampoNum label="Estadía promedio" value={estadiaProm} set={setEstadiaProm} suffix="noches"/>
+              <CampoNum label="Comisión de plataforma" value={commPlat} set={setCommPlat} suffix="%" hint="Booking y Airbnb ~15%"/>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>🧾 Gastos fijos mensuales</div>
+            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>Los que se pagan todos los meses, ocupe o no el departamento.</div>
+            <div style={{display:"flex",flexDirection:"column",gap:7,marginBottom:10}}>
+              {fijos.map(g=>(
+                <div key={g.id} style={{display:"grid",gridTemplateColumns:"1fr 130px 30px",gap:6,alignItems:"center"}}>
+                  <input value={g.nombre} onChange={e=>setFijos(fijos.map(x=>x.id===g.id?{...x,nombre:e.target.value}:x))}
+                    style={{...S.input,fontSize:13,padding:"8px 10px"}}/>
+                  <div style={{position:"relative"}}>
+                    <span style={{position:"absolute",left:10,top:"50%",transform:"translateY(-50%)",color:C.textMuted,fontSize:12,fontWeight:700,pointerEvents:"none"}}>$</span>
+                    <input type="number" min={0} value={g.monto} onChange={e=>setFijos(fijos.map(x=>x.id===g.id?{...x,monto:Number(e.target.value)}:x))}
+                      style={{...S.input,fontSize:13,padding:"8px 8px 8px 22px"}}/>
+                  </div>
+                  <button onClick={()=>setFijos(fijos.filter(x=>x.id!==g.id))}
+                    style={{background:C.redLight,border:"none",color:C.red,borderRadius:8,width:28,height:34,cursor:"pointer",fontSize:15}}>×</button>
+                </div>
+              ))}
+            </div>
+            <div style={{display:"flex",gap:6,paddingTop:10,borderTop:"1px solid "+C.border}}>
+              <input value={nuevoFijo} onChange={e=>setNuevoFijo(e.target.value)} placeholder="Agregar otro gasto fijo..."
+                onKeyDown={e=>{ if(e.key==="Enter"&&nuevoFijo.trim()){ setFijos([...fijos,{id:Date.now(),nombre:nuevoFijo.trim(),monto:0}]); setNuevoFijo(""); } }}
+                style={{...S.input,flex:1,fontSize:13,padding:"8px 10px"}}/>
+              <button onClick={()=>{ if(nuevoFijo.trim()){ setFijos([...fijos,{id:Date.now(),nombre:nuevoFijo.trim(),monto:0}]); setNuevoFijo(""); } }}
+                style={{...S.btnGreen,padding:"8px 14px",fontSize:16,fontWeight:700}}>+</button>
+            </div>
+            <div style={{marginTop:12,display:"flex",justifyContent:"space-between",background:C.bg,borderRadius:10,padding:"9px 12px",boxShadow:C.shadowInset}}>
+              <span style={{fontSize:12,color:C.textSec,fontWeight:600}}>Total fijos / mes</span>
+              <span style={{fontSize:14,fontWeight:800,color:C.red}}>{fARS(fijosMes)}</span>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>🧹 Gastos por estadía</div>
+            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>Se pagan cada vez que entra un huésped. Con {reservasMes.toFixed(1)} reservas al mes dan <strong>{fARS(limpiezaMes)}</strong>.</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10}}>
+              <CampoNum label="Limpieza por estadía" value={limpieza} set={setLimpieza} prefix="$"/>
+              <CampoNum label="Lavandería (ropa blanca)" value={lavanderia} set={setLavanderia} prefix="$"/>
+              <CampoNum label="Amenities y consumibles" value={amenities} set={setAmenities} prefix="$" hint="Shampoo, café, papel"/>
+              <CampoNum label="Mantenimiento y reposición" value={mantenPct} set={setMantenPct} suffix="%" hint="Sobre lo cobrado, 3% es razonable"/>
+            </div>
+          </div>
+
+          <div style={S.card}>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:4}}>🤝 Administración y comparación</div>
+            <div style={{fontSize:11,color:C.textSec,marginBottom:12}}>{esTercero?"Tu honorario por administrar el departamento.":"El costo de gestionarlo. Si lo hacés vos mismo, poné 0."}</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10}}>
+              <CampoNum label="Administración" value={adminPct} set={setAdminPct} suffix="%" hint="Sobre lo cobrado, suele ser 15-25%"/>
+              <CampoNum label="Alquiler tradicional de referencia" value={alqTrad} set={setAlqTrad} prefix="$" hint="Opcional: para comparar"/>
+            </div>
+          </div>
+        </div>
+
+        {/* ── COLUMNA DERECHA: resultado ── */}
+        <div style={{display:"flex",flexDirection:"column",gap:16}}>
+          <div style={{...S.card,background:C.white}}>
+            <div style={{fontSize:14,fontWeight:700,marginBottom:10}}>📊 Resultado mensual</div>
+            {filaRes("Ingreso bruto ("+nochesMes+" noches)",fARS(brutoMes))}
+            {filaRes("Comisión plataforma ("+commPlat+"%)","−"+fARS(comisionMes),C.red)}
+            <div style={{borderTop:"1px solid "+C.border,margin:"4px 0"}}/>
+            {filaRes("Ingreso cobrado",fARS(cobradoMes),C.text,true)}
+            <div style={{borderTop:"1px solid "+C.border,margin:"4px 0"}}/>
+            {filaRes("Gastos fijos","−"+fARS(fijosMes),C.red)}
+            {filaRes("Limpieza y amenities","−"+fARS(limpiezaMes),C.red)}
+            {filaRes("Mantenimiento ("+mantenPct+"%)","−"+fARS(mantenMes),C.red)}
+            {filaRes("Administración ("+adminPct+"%)","−"+fARS(adminMes),C.red)}
+            <div style={{marginTop:10,background:netoMes>=0?C.greenLight:C.redLight,borderRadius:12,padding:14}}>
+              <div style={{fontSize:11,fontWeight:700,color:netoMes>=0?C.green:C.red,textTransform:"uppercase",letterSpacing:"0.3px"}}>
+                {esTercero?"Neto para el propietario":"Neto para vos"}
+              </div>
+              <div style={{fontSize:26,fontWeight:900,color:netoMes>=0?C.green:C.red,marginTop:2}}>{fARS(netoMes)}</div>
+              <div style={{fontSize:12,color:netoMes>=0?C.green:C.red,opacity:0.85}}>{fUSD(netoMesUSD)} por mes · {fUSD(arsToUsd(netoAnual,tc))} al año</div>
+            </div>
+            {esTercero&&(
+              <div style={{marginTop:10,background:C.blueLight,borderRadius:12,padding:12}}>
+                <div style={{fontSize:11,fontWeight:700,color:C.blue,textTransform:"uppercase",letterSpacing:"0.3px"}}>Tu honorario</div>
+                <div style={{fontSize:20,fontWeight:900,color:C.blue,marginTop:2}}>{fARS(adminMes)}<span style={{fontSize:12,fontWeight:600}}> /mes</span></div>
+                <div style={{fontSize:11,color:C.blue,opacity:0.85}}>{fARS(adminAnual)} al año · {fUSD(arsToUsd(adminAnual,tc))}</div>
+              </div>
+            )}
+            {rentaAnualPct!=null&&(
+              <div style={{marginTop:10,display:"flex",justifyContent:"space-between",alignItems:"center",background:C.bg,borderRadius:10,padding:"10px 12px",boxShadow:C.shadowInset}}>
+                <span style={{fontSize:12,color:C.textSec,fontWeight:600}}>Renta anual sobre {fUSD(valorUSD)}</span>
+                <span style={{fontSize:17,fontWeight:900,color:rentaAnualPct>=7?C.green:rentaAnualPct>=4?C.yellow:C.red}}>{fPct(rentaAnualPct)}</span>
+              </div>
+            )}
+            {difTrad!=null&&(
+              <div style={{marginTop:10,background:difTrad>=0?C.greenLight:C.yellowLight,borderRadius:10,padding:"10px 12px",fontSize:12,color:difTrad>=0?C.green:C.yellow,lineHeight:1.5}}>
+                {difTrad>=0
+                  ? `En temporal el propietario gana ${fARS(difTrad)} más por mes que alquilándolo tradicional (${fARS(difTrad*12)} al año).`
+                  : `Ojo: en temporal queda ${fARS(Math.abs(difTrad))} por debajo del alquiler tradicional. Habría que subir la tarifa o la ocupación.`}
+              </div>
+            )}
+            <div style={{display:"flex",gap:8,marginTop:14,flexWrap:"wrap"}}>
+              <button onClick={guardar} disabled={guardando} style={{...S.btnGreen,flex:1,justifyContent:"center"}}>{guardando?"Guardando...":"💾 Guardar"}</button>
+              <button onClick={exportarPDF} style={{...S.btn,flex:1,justifyContent:"center"}}>📄 PDF</button>
+            </div>
+            {msg&&<div style={{marginTop:8,fontSize:12,fontWeight:600,textAlign:"center",color:msg.startsWith("Error")||msg.startsWith("Ponele")?C.red:C.green}}>{msg}</div>}
+          </div>
+
+          {sims.length>0&&(
+            <div style={S.card}>
+              <div style={{fontSize:13,fontWeight:700,marginBottom:10}}>Simulaciones guardadas ({sims.length})</div>
+              <div style={{display:"flex",flexDirection:"column",gap:7}}>
+                {sims.map(s=>(
+                  <div key={s.id} style={{display:"flex",alignItems:"center",gap:8,background:C.bg,borderRadius:10,padding:"8px 12px",boxShadow:C.shadowInset}}>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontSize:13,fontWeight:700,color:C.text,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.nombre}</div>
+                      <div style={{fontSize:10,color:C.textMuted}}>
+                        {s.tipoProp==="propio"?"Propio":"De tercero"} · {fARS(s.r?.netoMes||0)}/mes
+                        {s.fecha?" · "+new Date(s.fecha).toLocaleDateString("es-AR"):""}
+                      </div>
+                    </div>
+                    <button onClick={()=>cargar(s)} style={{...S.btnSec,padding:"6px 10px",fontSize:11}}>Abrir</button>
+                    <button onClick={()=>borrar(s)} style={{background:C.redLight,border:"none",color:C.red,borderRadius:8,width:28,height:28,cursor:"pointer",fontSize:14,flexShrink:0}}>×</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Accesos({ properties, bookings, tc, db }) {
   const d2 = properties.find(p=>p.type==="short_term"||p.type==="temporal");
 
